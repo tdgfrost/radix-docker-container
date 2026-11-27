@@ -61,7 +61,7 @@ CONTAINER_DIR="/experiments"
 if ! docker run --rm --user "$(id -u):$(id -g)" --entrypoint bash -v "$HOST_DIR:$CONTAINER_DIR" "$IMAGE_NAME" -c "touch $CONTAINER_DIR/.rw_test && rm $CONTAINER_DIR/.rw_test" 2>/dev/null; then
     echo "ERROR: The Docker container lacks read/write access to $HOST_DIR."
     echo "To fix this, run the following command on your host machine:"
-    echo "  chmod -R u+rwX $HOST_DIR"
+    echo "  chmod -R a+rwX $HOST_DIR"
     exit 1
 fi
 
