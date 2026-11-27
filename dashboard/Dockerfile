@@ -21,11 +21,13 @@ ARG USER_GID=1000
 RUN groupadd --gid $USER_GID $USERNAME \
     && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME
 
-# 6. Set the working directory and permissions BEFORE installing packages (avoids duplicating layers)
+# 6. Set the working directory, permissions, and entrypoint wrapper (sets umask 000 so new files/dirs are world read/write)
 WORKDIR /home/$USERNAME/app
 RUN mkdir -p /tmp/matplotlib /tmp/numba_cache \
     && chown -R $USERNAME:$USERNAME /home/$USERNAME \
-    && chmod -R a+rwX /home/$USERNAME /tmp/matplotlib /tmp/numba_cache
+    && chmod -R a+rwX /home/$USERNAME /tmp/matplotlib /tmp/numba_cache \
+    && printf '#!/bin/sh\numask 000\nexec pixi run nu "$@"\n' > /usr/local/bin/entrypoint.sh \
+    && chmod 755 /usr/local/bin/entrypoint.sh
 
 # 7. Switch from root to devuser
 USER $USERNAME
@@ -37,15 +39,18 @@ RUN pixi install --locked
 # 9. Copy remaining project files (dashboard backend & static frontend)
 COPY --chown=$USERNAME:$USERNAME . .
 
-# 10. Enforce offline mode permanently inside the TRE
-ENV HOME=/home/$USERNAME
-ENV PIXI_FROZEN=true
-ENV PIXI_OFFLINE=true
-ENV MPLCONFIGDIR=/tmp/matplotlib
-ENV NUMBA_CACHE_DIR=/tmp/numba_cache
+# 10. Enforce offline mode permanently inside the TRE and route runtime/cache writes to writable /tmp for any UID
+ENV HOME=/tmp \
+    XDG_CONFIG_HOME=/tmp/.config \
+    XDG_CACHE_HOME=/tmp/.cache \
+    XDG_DATA_HOME=/tmp/.local/share \
+    PIXI_FROZEN=true \
+    PIXI_OFFLINE=true \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    NUMBA_CACHE_DIR=/tmp/numba_cache
 
 # 11. Expose the dashboard port
 EXPOSE 8501
 
 # 12. Default command when container runs
-ENTRYPOINT ["pixi", "run", "nu"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

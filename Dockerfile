@@ -23,10 +23,13 @@ ARG USER_GID=1000
 RUN groupadd --gid $USER_GID $USERNAME \
     && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME
 
-# 6. Set the working directory
+# 6. Set the working directory and create entrypoint wrapper (sets umask 000 so new files/dirs are world read/write)
 WORKDIR /home/$USERNAME/app
-RUN chown -R $USERNAME:$USERNAME /home/$USERNAME \
-    && chmod -R a+rwX /home/$USERNAME
+RUN mkdir -p /tmp/matplotlib /tmp/numba_cache \
+    && chown -R $USERNAME:$USERNAME /home/$USERNAME \
+    && chmod -R a+rwX /home/$USERNAME /tmp/matplotlib /tmp/numba_cache \
+    && printf '#!/bin/sh\numask 000\nexec pixi run nu "$@"\n' > /usr/local/bin/entrypoint.sh \
+    && chmod 755 /usr/local/bin/entrypoint.sh
 
 # 7. Switch from root to devuser
 USER $USERNAME
@@ -38,9 +41,18 @@ RUN pixi install --locked
 # 9. Copy remaining project files (scripts, source files)
 COPY --chown=$USERNAME:$USERNAME . .
 
-# 10. Enforce offline mode permanently
-ENV PIXI_FROZEN=true
-ENV PIXI_OFFLINE=true
+# 10. Enforce offline mode permanently and route runtime/cache writes to writable /tmp for any UID
+ENV HOME=/tmp \
+    XDG_CONFIG_HOME=/tmp/.config \
+    XDG_CACHE_HOME=/tmp/.cache \
+    XDG_DATA_HOME=/tmp/.local/share \
+    JUPYTER_CONFIG_DIR=/tmp/.jupyter \
+    JUPYTER_RUNTIME_DIR=/tmp/.jupyter_runtime \
+    IPYTHONDIR=/tmp/.ipython \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    NUMBA_CACHE_DIR=/tmp/numba_cache \
+    PIXI_FROZEN=true \
+    PIXI_OFFLINE=true
 
 # 11. Default command when container runs
-ENTRYPOINT ["pixi", "run", "nu"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

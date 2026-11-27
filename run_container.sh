@@ -46,11 +46,29 @@ else
     echo "No archive found. Using existing local image '$IMAGE_NAME'."
 fi
 
-# Second, make sure there is read/write access in our intended mount folder (experiments) and fail gracefully if not
+# Second, detect Podman vs Docker so the container inherits the host user's exact UID, GID, and supplementary groups
+USER_ARGS="--user $(id -u):$(id -g)"
+REPLACE_ARG=""
+
+if docker --version 2>&1 | grep -qi podman; then
+    REPLACE_ARG="--replace"
+    if [ "$(id -u)" -ne 0 ]; then
+        USER_ARGS="--userns=keep-id $USER_ARGS --group-add keep-groups"
+    fi
+else
+    PRIMARY_GID="$(id -g)"
+    for gid in $(id -G); do
+        if [ "$gid" != "$PRIMARY_GID" ]; then
+            USER_ARGS="$USER_ARGS --group-add $gid"
+        fi
+    done
+fi
+
+# Make sure there is read/write access in our intended mount folder (experiments) and fail gracefully if not
 HOST_DIR="$HOME/experiments"
 CONTAINER_DIR="/experiments"
 
-if ! docker run --rm --user "$(id -u):$(id -g)" --entrypoint bash -v "$HOST_DIR:$CONTAINER_DIR" "$IMAGE_NAME" -c "touch $CONTAINER_DIR/.rw_test && rm $CONTAINER_DIR/.rw_test" 2>/dev/null; then
+if ! docker run --rm $USER_ARGS --entrypoint bash -v "$HOST_DIR:$CONTAINER_DIR" "$IMAGE_NAME" -c "touch $CONTAINER_DIR/.rw_test && rm $CONTAINER_DIR/.rw_test" 2>/dev/null; then
     echo "ERROR: The Docker container lacks read/write access to $HOST_DIR."
     echo "To fix this, run the following command on your host machine:"
     echo "  chmod -R a+rwX $HOST_DIR"
@@ -58,11 +76,15 @@ if ! docker run --rm --user "$(id -u):$(id -g)" --entrypoint bash -v "$HOST_DIR:
 fi
 
 # Start the container as an interactive console
-# --rm --replace will replace any old containers, and delete the container after it finishes
+# --rm deletes the container after it finishes (and --replace / docker rm replaces any old container)
 # -it sets to an interactive terminal
 # --name sets a fixed/consistent container name
-# --user will set the user/group id to match the host user, so we preserve read/write access.
+# $USER_ARGS maps the host user and supplementary groups so we preserve read/write access
 # -v virtually mounts the experiments directory within the container
 # -p does the port re-direct, necessary for the jupyter notebook
 
-docker run --rm --replace -it --name radix-container --user "$(id -u):$(id -g)" -v "$HOST_DIR:/experiments" -p 8888:8888 "$IMAGE_NAME"
+if [ -z "$REPLACE_ARG" ]; then
+    docker rm -f radix-container >/dev/null 2>&1
+fi
+
+docker run --rm $REPLACE_ARG -it --name radix-container $USER_ARGS -v "$HOST_DIR:/experiments" -p 8888:8888 "$IMAGE_NAME"
